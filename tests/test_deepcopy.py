@@ -1,8 +1,11 @@
 """Flavor.deepcopy against copy.deepcopy: the same objects, key tables slot for slot, the same sharing."""
 
+import contextlib
 import copy
 import random
+import sys
 from collections import OrderedDict
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -97,11 +100,40 @@ def test_cycles() -> None:
     assert FLAVOR.deepcopy(d)["self"] is not d
 
 
-def test_deep_nesting_hands_the_rest_to_copy_deepcopy() -> None:
+@contextlib.contextmanager
+def recursion_limit_at_least(n: int) -> Iterator[None]:
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old, n))
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(old)
+
+
+def test_deep_nesting_hands_the_rest_to_copy_deepcopy(monkeypatch: pytest.MonkeyPatch) -> None:
     x: Any = "leaf"
-    for i in range(450):  # deeper than the native walk goes
+    for i in range(450):  # deeper than the native walk goes (MAX_DEPTH = 400 in src/flavor.rs)
         x = Py27Dict({"k": x}) if i % 2 else [x]
-    assert canon(FLAVOR.deepcopy(x)) == canon(copy.deepcopy(x))
+    handed_off = 0
+    py27dict_deepcopy = Py27Dict.__deepcopy__
+
+    def counting(self: Py27Dict, memo: dict[int, Any]) -> Any:
+        nonlocal handed_off
+        handed_off += 1
+        return py27dict_deepcopy(self, memo)  # type: ignore[no-untyped-call]
+
+    monkeypatch.setattr(Py27Dict, "__deepcopy__", counting)
+    got = FLAVOR.deepcopy(x)  # at the default recursion limit
+    # The native walk copies depths 0-399 itself and hands the object at depth 400 to copy.deepcopy,
+    # with everything under it: the 25 Py27Dicts built at odd i <= 49.
+    assert handed_off == 25
+    monkeypatch.undo()
+    # The check recurses at every level: the reference copy.deepcopy, canon, and == on canon's output,
+    # which nests two or three containers per level (about 1,100 in all). On 3.10 and 3.11, == on
+    # nested containers counts against the Python recursion limit (3.12 gave C recursion its own), so
+    # at the default limit of 1000 it overflowed there. Raise the limit for the check only.
+    with recursion_limit_at_least(10_000):
+        assert canon(got) == canon(copy.deepcopy(x))
 
 
 def test_counters() -> None:
