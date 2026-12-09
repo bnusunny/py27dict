@@ -16,10 +16,10 @@ def _refuse(*_args: Any, **_kwargs: Any) -> NoReturn:
 
 class Lazy:
     """
-    The storage value of a CowDict item that is still frozen. Only `is LAZY` may touch it: every other
-    use raises RuntimeError, so code that reads CowDict storage past its methods (`dict.get(d, k)`,
-    `dict.items(d)`, C code walking the storage) fails instead of going on with a wrong value. That
-    includes attribute access, and so isinstance() against any other class (it falls back to
+    The type of `LAZY`, the storage value of a CowDict item that is still frozen. Only `is LAZY` may
+    touch it: every other use raises RuntimeError, so code that reads CowDict storage past its methods
+    (`dict.get(d, k)`, `dict.items(d)`, C code walking the storage) fails instead of going on with a wrong
+    value. That includes attribute access, and so isinstance() against any other class (it falls back to
     `__class__`, and swallows only AttributeError), copy and pickle (they look up `__deepcopy__` and
     `__reduce_ex__`), and json (its error message reads `__class__`). Operators it does not define (`<`,
     `+`, `[k]`) raise TypeError. Name a storage value with `storage_repr`.
@@ -31,12 +31,21 @@ class Lazy:
     __reduce__ = __reduce_ex__ = __copy__ = __deepcopy__ = _refuse
 
 
-LAZY = Lazy()
+class _Placeholder:
+    """
+    Holds `LAZY`, the one Lazy instance, as `_Placeholder.LAZY`. It is not a module global, and not an
+    attribute of a public class: pydoc, help(), inspect.getmembers() and isinstance() scans walk those,
+    and would call isinstance() or repr() on it, which raise. They skip a private class's members.
+    `py27dict.LAZY` gives it through the package's module `__getattr__`.
+    """
+
+    __slots__ = ()
+    LAZY: ClassVar[Lazy] = Lazy()
 
 
 def storage_repr(value: Any) -> str:
     """repr() of one CowDict storage value, for debugging: LAZY itself refuses repr()."""
-    return "<frozen item>" if value is LAZY else repr(value)
+    return "<frozen item>" if value is _Placeholder.LAZY else repr(value)
 
 
 class CowDict(dict):  # type: ignore[type-arg]
@@ -102,7 +111,7 @@ class CowDict(dict):  # type: ignore[type-arg]
 
     def __getitem__(self, key: Any) -> Any:
         v = dict.__getitem__(self, key)
-        if v is LAZY:
+        if v is _Placeholder.LAZY:
             v = self._store.materialize(key)
             dict.__setitem__(self, key, v)
             self._mat.add(key)
@@ -251,5 +260,5 @@ class CowDict(dict):  # type: ignore[type-arg]
         new = cls.__new__(cls)
         new._store = store
         new._mat = set()
-        dict.update(new, dict.fromkeys(dict.keys(self), LAZY))
+        dict.update(new, dict.fromkeys(dict.keys(self), _Placeholder.LAZY))
         return new

@@ -9,8 +9,17 @@
 See the README for the guarantees and the known gaps.
 """
 
-from py27dict._cow import LAZY, CowDict, Lazy, storage_repr
+from py27dict import _cow
+from py27dict._cow import CowDict, Lazy, storage_repr
 from py27dict._native import Flavor, KeyTable, py27_hash
 
 __version__ = "0.1.0"
-__all__ = ["LAZY", "CowDict", "Flavor", "KeyTable", "Lazy", "__version__", "py27_hash", "storage_repr"]
+__all__ = ["CowDict", "Flavor", "KeyTable", "Lazy", "__version__", "py27_hash", "storage_repr"]
+
+
+def __getattr__(name: str) -> Lazy:
+    # `py27dict.LAZY` (and `from py27dict import LAZY`), outside the module's dict and __all__ (PEP 562), so
+    # that pydoc, help(), dir(), inspect.getmembers() and isinstance() scans of the globals never meet it.
+    if name == "LAZY":
+        return _cow._Placeholder.LAZY
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

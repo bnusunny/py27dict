@@ -145,9 +145,14 @@ It behaves as the flavor's dict type holding the same items would:
 
 ### `LAZY`, `Lazy`, `storage_repr(value)`
 
-`LAZY` is the storage value of a frozen item. Any use of it but `is` raises `RuntimeError`, so code that
-reads a CowDict's storage past its methods (`dict.get(d, k)`, `dict.items(d)`) fails loudly instead of
-going on with a wrong value. `storage_repr` names a storage value for debugging.
+`LAZY` is the storage value of a frozen item, and `Lazy` its type. Any use of `LAZY` but `is` raises
+`RuntimeError`, so code that reads a CowDict's storage past its methods (`dict.get(d, k)`,
+`dict.items(d)`) fails loudly instead of going on with a wrong value. `storage_repr` names a storage value
+for debugging.
+
+`py27dict.LAZY` and `from py27dict import LAZY` work, but `LAZY` is not a global of any py27dict module:
+the package's module `__getattr__` returns it. It is not in `dir(py27dict)` or `__all__`, so pydoc,
+`help()`, `inspect.getmembers()` and scans that call `isinstance()` on every global never meet it.
 
 ## Guarantees
 
