@@ -38,7 +38,6 @@ Changelog = "https://github.com/bnusunny/py27dict/blob/main/CHANGELOG.md"
 [tool.maturin]
 python-source = "python"
 module-name = "py27dict._native"
-include = [{ path = "LICENSE", format = "sdist" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
