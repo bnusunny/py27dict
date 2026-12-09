@@ -1,24 +1,60 @@
 [build-system]
-requires = ["hatchling>=1.24"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
 
 [project]
 name = "py27dict"
-version = "0.0.1"
-description = "Python 2.7-ordered dict for Python 3, with copy-on-write deep copies (early placeholder release)"
+version = "0.1.0.dev0"
+description = "Python 2.7 dict key order for Python 3, natively, with copy-on-write deep copies"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 authors = [{ name = "Harold Sun" }]
-keywords = ["python2", "dict", "ordering", "copy-on-write", "aws-sam-translator"]
+keywords = ["python2", "dict", "ordering", "copy-on-write", "deepcopy", "py27hash"]
 classifiers = [
-    "Development Status :: 1 - Planning",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: Free Threading :: 2 - Beta",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
     "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
 ]
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/py27dict"]
+[project.urls]
+Homepage = "https://github.com/bnusunny/py27dict"
+Issues = "https://github.com/bnusunny/py27dict/issues"
+Changelog = "https://github.com/bnusunny/py27dict/blob/main/CHANGELOG.md"
+
+[tool.maturin]
+python-source = "python"
+module-name = "py27dict._native"
+include = [{ path = "LICENSE", format = "sdist" }]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "PL", "C4", "PIE", "PT"]
+ignore = ["PLR2004", "PLR0913", "PLR0912", "PLR0915", "PLR0911"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["PLC0415", "B018", "B023", "PT009", "PT018", "PT027", "SIM118", "SIM300", "PLW0108", "PLW2901", "C416", "RUF012"]
+
+[tool.mypy]
+strict = true
+files = ["python/py27dict"]
