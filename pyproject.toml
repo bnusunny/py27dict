@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "py27dict"
-version = "0.1.0"
+version = "0.1.1"
 description = "Python 2.7 dict key order for Python 3, natively, with copy-on-write deep copies"
 readme = "README.md"
 license = "Apache-2.0"

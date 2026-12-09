@@ -4,6 +4,22 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [PEP 440](https://peps.python.org/pep-0440/).
 
+## [0.1.1] - 2026-12-09
+
+### Fixed
+
+- pydoc (`python -m pydoc py27dict`, `help(py27dict)`) and anything else that walks module globals, such
+  as `inspect.getmembers(py27dict, inspect.isfunction)` or an API scan that calls `isinstance()` on every
+  global, no longer crash with `RuntimeError: CowDict storage read directly`. The `LAZY` placeholder,
+  which raises on any use but `is`, was a global of `py27dict` and `py27dict._cow`. It is now held by a
+  private class, and every use of it but `is` still raises.
+
+### Changed
+
+- `LAZY` is no longer in `dir(py27dict)` or `py27dict.__all__`, so `from py27dict import *` no longer
+  binds it. `py27dict.LAZY` and `from py27dict import LAZY` still work, through a module `__getattr__`.
+  `py27dict._cow.LAZY` is gone.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

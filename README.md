@@ -3,7 +3,7 @@
 Python 2.7 dict key order for Python 3, in native code (Rust, through PyO3), with a copy-on-write dict
 whose deep copies share the items nobody has read.
 
-**Status: 0.1.0, the first release.** The API may still change before 1.0.
+**Status: 0.1.1.** The API may still change before 1.0.
 
 ## What it is for
 

@@ -13,7 +13,7 @@ from py27dict import _cow
 from py27dict._cow import CowDict, Lazy, storage_repr
 from py27dict._native import Flavor, KeyTable, py27_hash
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = ["CowDict", "Flavor", "KeyTable", "Lazy", "__version__", "py27_hash", "storage_repr"]
 
 
