@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "py27dict"
+version = "0.0.1"
+description = "Python 2.7-ordered dict for Python 3, with copy-on-write deep copies (early placeholder release)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Harold Sun" }]
+keywords = ["python2", "dict", "ordering", "copy-on-write", "aws-sam-translator"]
+classifiers = [
+    "Development Status :: 1 - Planning",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Libraries",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/py27dict"]
