@@ -7,7 +7,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyString};
 
-use crate::hash::{code_point_hash, str_hash};
+use crate::hash::{code_point_hash, ssize_as_size_t, str_hash};
 use crate::table::TableKey;
 
 /// What `==` compares: a str by its code points, an int by its value. A str never equals an int, and
@@ -40,7 +40,8 @@ impl TableKey for Key {
 
 /// `o` as a key, or None when it is not a str or an int.
 ///
-/// - str (and subclasses): py27hash's `Hash.shash` over the code points.
+/// - str (and subclasses): py27hash's `Hash.shash` over the code points, whose `ctypes.c_long` is 32
+///   bits on Windows (see `hash`).
 /// - int (and subclasses, bool included): Python 3's `hash(o)`, as py27hash's `Hash.hash` returns it,
 ///   as `ctypes.c_size_t`.
 pub fn key_id(o: &Bound<'_, PyAny>) -> PyResult<Option<(KeyId, u64)>> {
@@ -66,7 +67,7 @@ pub fn key_id(o: &Bound<'_, PyAny>) -> PyResult<Option<(KeyId, u64)>> {
         }));
     }
     if unsafe { ffi::PyLong_Check(p) } != 0 {
-        let h = o.hash()? as i64 as u64;
+        let h = ssize_as_size_t(o.hash()?);
         let id = match o.extract::<i64>() {
             Ok(v) => KeyId::Int(v),
             Err(_) => {

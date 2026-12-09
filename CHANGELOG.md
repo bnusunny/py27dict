@@ -11,6 +11,7 @@ All notable changes to this project are listed here. The format follows
 - The package builds with maturin: a Rust module, `py27dict._native` (PyO3), plus a pure-Python part.
 - `py27_hash` and `KeyTable`: the CPython 2.7 dict key table with py27hash's hashing of `str` and `int`
   keys.
+  A `str` hash follows the platform's C `long` as py27hash's does (32 bits on Windows).
 - `Flavor`: registers the dict type, key-table type and atom types of a Python 2.7 dict implementation,
   with a native `Flavor.deepcopy` for them and event counters for tests.
 - `CowDict`: a dict level whose items are frozen natively and shared copy-on-write between deep copies,

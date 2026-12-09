@@ -61,9 +61,11 @@ from py27dict import CowDict, Flavor, KeyTable, py27_hash, LAZY, storage_repr
 
 ### `py27_hash(key) -> int`
 
-The Python 2.7 hash py27hash gives a `str` or `int` key, as an unsigned 64-bit value
-(`ctypes.c_size_t(hash27(key)).value`). For `str` it is CPython 2.7's `string_hash` over code points;
-for `int` it is Python 3's `hash(key)`, as py27hash returns it. Other types raise `TypeError`.
+The Python 2.7 hash py27hash gives a `str` or `int` key, as an unsigned value
+(`ctypes.c_size_t(hash27(key)).value`). For `str` it is CPython 2.7's `string_hash` over code points,
+which py27hash returns as a C `long`: 64 bits on Linux and macOS, 32 bits on Windows, so a `str` hash
+(and with it the key order) differs between Windows and the other platforms, as it does with py27hash
+itself. For `int` it is Python 3's `hash(key)`, as py27hash returns it. Other types raise `TypeError`.
 
 ### `KeyTable(keys=None)`
 

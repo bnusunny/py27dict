@@ -26,8 +26,8 @@ fn key_or_type_error(o: &Bound<'_, PyAny>) -> PyResult<std::sync::Arc<Key>> {
     make_key(o)?.ok_or_else(|| PyTypeError::new_err("Python 2.7 key tables take str and int keys"))
 }
 
-/// The Python 2.7 hash py27hash gives a str or int key, as an unsigned 64-bit value
-/// (`ctypes.c_size_t(Hash.hash(key)).value`).
+/// The Python 2.7 hash py27hash gives a str or int key, as `ctypes.c_size_t(Hash.hash(key)).value`
+/// gives it on this platform (a str hash goes through a 32-bit C long on Windows).
 #[pyfunction]
 fn py27_hash(key: &Bound<'_, PyAny>) -> PyResult<u64> {
     key_id(key)?

@@ -23,11 +23,30 @@ def same_types(a: list[tuple[int, object]], b: list[tuple[int, object]]) -> bool
     return [type(v) for _, v in a] == [type(v) for _, v in b]
 
 
+# "p\u0790\U0004f7bc": its 64-bit hash ends in 32 one bits, so its C long is -1 on Windows.
 @pytest.mark.parametrize(
-    "key", ["", "a", "get", "/p1", "\u00e9t\u00e9", "\U0001f600x", "\ud800a", 0, 1, -1, -2, 2**61 - 1, 2**70, True]
+    "key",
+    [
+        *["", "a", "get", "/p1", "\u00e9t\u00e9", "\U0001f600x", "\ud800a", "p\u0790\U0004f7bc"],
+        *[0, 1, -1, -2, 2**31, -(2**31) - 1, 2**61 - 1, 2**70, True],
+    ],
 )
 def test_hash_matches_py27hash(key: object) -> None:
     assert py27_hash(key) == ctypes.c_size_t(hash27(key)).value  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("key", "wide", "narrow"),
+    [
+        ("get", 13143490727865502791, 118508615),
+        ("a", 12416037344, -468864544),
+        ("p\u0790\U0004f7bc", 3008991114767106047, -1),
+    ],
+)
+def test_str_hash_follows_the_c_long_width(key: str, wide: int, narrow: int) -> None:
+    """py27hash returns a str hash as ctypes.c_long: 64 bits on Linux and macOS, 32 on Windows."""
+    want = wide if ctypes.sizeof(ctypes.c_long) == 8 else narrow
+    assert py27_hash(key) == ctypes.c_size_t(want).value
 
 
 def test_hash_refuses_other_types() -> None:
