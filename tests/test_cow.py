@@ -158,6 +158,11 @@ def test_keys_to_check() -> None:
     c["paths"]["/ok"]  # read: the check must see it again
     assert "/ok" in c["paths"].keys_to_check(passes)
     assert "/ok" not in d["paths"].keys_to_check(passes)
+    # a copy that freezes the read item rebuilds its list: the refused items stay reported without being
+    # asked again, and only the newly frozen "/ok" is asked about
+    e = copy.deepcopy(c)
+    assert e["paths"].keys_to_check(passes) == [k for k in e["paths"] if k not in ("/ok", "/if-ok")]
+    assert len(calls) == 6
     # another predicate object is asked again
     assert d["paths"].keys_to_check(lambda item: True) == []
     # an exception propagates, and nothing is cached
