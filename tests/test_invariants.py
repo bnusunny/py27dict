@@ -118,7 +118,7 @@ SAFE = {
     "__dir__": "attribute names",
     "__doc__": "the docstring",
     "__format__": "object's: str(self), which is CowDict.__str__",
-    "__getstate__": "object's: the instance __dict__ (_store, _mat, _pending), no storage values; copy and "
+    "__getstate__": "object's: the instance __dict__ (_store, _mat), no storage values; copy and "
     "pickle use CowDict's __copy__, __deepcopy__ and __reduce_ex__ first",
     "__init_subclass__": "class creation",
     "__subclasshook__": "isinstance/issubclass hook",

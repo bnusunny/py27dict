@@ -1,12 +1,13 @@
-//! `Store`: the native half of one `CowDict` (python/py27dict/_cow.py): its Python 2.7 key table, and
-//! its frozen items, shared copy-on-write between copies.
+//! `Store`: the native half of one `CowDict` (python/py27dict/_cow.py): its Python 2.7 key table, its
+//! frozen items, shared copy-on-write between copies, and which of them a check must still see.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pyo3::exceptions::{PyKeyError, PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PySet};
 use rustc_hash::FxHashMap;
 
 use crate::flavor::{bump, Flavor};
@@ -18,11 +19,64 @@ const UNKNOWN: u8 = 0;
 const STABLE: u8 = 1;
 const UNSTABLE: u8 = 2;
 
-/// A frozen item, and the cached answer of the last predicate `keys_to_check` asked about it (the
-/// predicate object, kept alive so its identity stays meaningful, and its verdict).
+/// Verdict bits, kept in the low bits of a predicate's address (objects are at least 8-byte aligned).
+const PASS: usize = 1;
+const FAIL: usize = 2;
+const VERDICT_BITS: usize = 3;
+
+/// A frozen item, and the cached answer of the last predicate `keys_to_check` asked about it.
 struct Entry {
     node: Node,
-    verdict: Mutex<Option<(Py<PyAny>, bool)>>,
+    /// That predicate's address with the verdict in the low bits (0: none), one atomic word, so the
+    /// copy loop can read it without a lock.
+    verdict: AtomicUsize,
+    /// The predicate itself, kept alive so its address stays its identity while `verdict` names it.
+    predicate: Mutex<Option<Py<PyAny>>>,
+}
+
+impl Entry {
+    fn new(node: Node) -> Self {
+        Entry {
+            node,
+            verdict: AtomicUsize::new(0),
+            predicate: Mutex::new(None),
+        }
+    }
+
+    /// The cached verdict for the predicate at `addr`, if any.
+    fn cached(&self, addr: usize) -> Option<bool> {
+        let w = self.verdict.load(Ordering::Acquire);
+        (w & !VERDICT_BITS == addr && w & VERDICT_BITS != 0).then_some(w & VERDICT_BITS == PASS)
+    }
+
+    fn set(&self, predicate: &Bound<'_, PyAny>, pass: bool) -> PyResult<()> {
+        let keep = predicate.clone().unbind();
+        let mut slot = self
+            .predicate
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("poisoned"))?;
+        // The word first, then the object: the predicate the old word named stays alive until the
+        // word no longer names it.
+        let addr = predicate.as_ptr() as usize;
+        self.verdict
+            .store(addr | if pass { PASS } else { FAIL }, Ordering::Release);
+        let _old = slot.replace(keep);
+        Ok(())
+    }
+
+    /// A new entry for a deep copy of this item, keeping its verdict (a predicate must not depend on
+    /// what a re-add changes: the slots of colliding keys).
+    fn rederive(&self, py: Python<'_>) -> PyResult<Entry> {
+        let slot = self
+            .predicate
+            .lock()
+            .map_err(|_| PyRuntimeError::new_err("poisoned"))?;
+        Ok(Entry {
+            node: self.node.deepcopy(py),
+            verdict: AtomicUsize::new(self.verdict.load(Ordering::Acquire)),
+            predicate: Mutex::new(slot.as_ref().map(|p| p.clone_ref(py))),
+        })
+    }
 }
 
 type Frozen = FxHashMap<KeyId, Arc<Entry>>;
@@ -38,6 +92,11 @@ pub struct Store {
     frozen: Arc<Frozen>,
     /// Whether every node in `frozen` is stable.
     all_stable: u8,
+    /// The frozen keys whose item is not known to pass `predicate`: what `keys_to_check` must still ask
+    /// about or report. Shared by copies; may hold keys read, written or removed since (skipped).
+    pending: Arc<Vec<Arc<Key>>>,
+    /// The predicate of the last `keys_to_check`, which `pending` is relative to.
+    predicate: Option<Py<PyAny>>,
 }
 
 impl Store {
@@ -48,7 +107,33 @@ impl Store {
             table_stable: UNKNOWN,
             frozen: Arc::new(Frozen::default()),
             all_stable: STABLE,
+            pending: Arc::new(Vec::new()),
+            predicate: None,
         }
+    }
+
+    fn predicate_addr(&self) -> usize {
+        self.predicate.as_ref().map_or(0, |p| p.as_ptr() as usize)
+    }
+
+    /// `predicate(item)` for the frozen item `e`, on fresh objects (which are then dropped: the item
+    /// stays frozen). Cached on the item, which every copy that has not read it shares.
+    fn verdict_of(
+        &self,
+        py: Python<'_>,
+        e: &Entry,
+        predicate: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        if let Some(v) = e.cached(predicate.as_ptr() as usize) {
+            return Ok(v);
+        }
+        let f = self.flavor.get();
+        bump(&f.counters.check_reads, 1);
+        let item = e.node.materialize(py, f)?;
+        bump(&f.counters.checks, 1);
+        let v = predicate.call1((item,))?.is_truthy()?;
+        e.set(predicate, v)?;
+        Ok(v)
     }
 
     fn key(&self, key: &Bound<'_, PyAny>) -> PyResult<Arc<Key>> {
@@ -133,33 +218,46 @@ impl Store {
         e.node.materialize(key.py(), f)
     }
 
-    /// `predicate(item)` for the frozen item at `key`, on fresh objects (which are then dropped: the item
-    /// stays frozen). Cached on the item, which every copy that has not read it shares; asked again only
-    /// for another predicate object.
-    fn verdict(&self, key: &Bound<'_, PyAny>, predicate: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let py = key.py();
-        let f = self.flavor.get();
-        let e = self.entry(key)?;
-        {
-            let cached = e
-                .verdict
-                .lock()
-                .map_err(|_| PyRuntimeError::new_err("poisoned"))?;
-            if let Some((p, v)) = cached.as_ref() {
-                if p.bind(py).is(predicate) {
-                    return Ok(*v);
+    /// The keys, in Python 2.7 order, whose item a check must still see: every key in `mat` (the items
+    /// read or written since the last copy), and every frozen item `predicate` refuses. Only the frozen
+    /// items not known to pass are asked about (each once per predicate object: the verdict is cached on
+    /// the item); a new predicate object asks about every frozen item.
+    fn keys_to_check<'py>(
+        &mut self,
+        py: Python<'py>,
+        predicate: &Bound<'py, PyAny>,
+        mat: &Bound<'py, PySet>,
+    ) -> PyResult<Bound<'py, PyList>> {
+        let candidates: Vec<Arc<Key>> = if self.predicate_addr() == predicate.as_ptr() as usize {
+            self.pending.iter().cloned().collect()
+        } else {
+            self.table.keys().cloned().collect()
+        };
+        let mut failing: Vec<Arc<Key>> = Vec::new();
+        for k in candidates {
+            if !self.table.contains(&k) || mat.contains(k.obj.bind(py))? {
+                continue; // removed, or read/written: reported through `mat`
+            }
+            let Some(e) = self.frozen.get(&k.id) else {
+                continue;
+            };
+            let e = Arc::clone(e);
+            if !self.verdict_of(py, &e, predicate)? {
+                failing.push(k);
+            }
+        }
+        self.predicate = Some(predicate.clone().unbind());
+        let out = PyList::empty(py);
+        if !failing.is_empty() || !mat.is_empty() {
+            let fail_ids: HashSet<&KeyId> = failing.iter().map(|k| &k.id).collect();
+            for k in self.table.keys() {
+                if fail_ids.contains(&k.id) || mat.contains(k.obj.bind(py))? {
+                    out.append(k.obj.bind(py))?;
                 }
             }
         }
-        bump(&f.counters.check_reads, 1);
-        let item = e.node.materialize(py, f)?;
-        bump(&f.counters.checks, 1);
-        let v = predicate.call1((item,))?.is_truthy()?;
-        *e.verdict
-            .lock()
-            .map_err(|_| PyRuntimeError::new_err("poisoned"))? =
-            Some((predicate.clone().unbind(), v));
-        Ok(v)
+        self.pending = Arc::new(failing);
+        Ok(out)
     }
 
     /// The store of a deep copy of the `CowDict`. `materialized` is the list of (key, value) pairs whose
@@ -191,6 +289,7 @@ impl Store {
             let s = self.frozen.values().all(|e| e.node.stable());
             self.all_stable = if s { STABLE } else { UNSTABLE };
         }
+        let predicate = self.predicate.as_ref().map(|p| p.clone_ref(py));
         if materialized.is_empty() && self.all_stable == STABLE {
             bump(&f.counters.shared_copies, 1);
             return Ok(Some(Store {
@@ -199,6 +298,8 @@ impl Store {
                 table_stable: self.table_stable,
                 frozen: Arc::clone(&self.frozen),
                 all_stable: STABLE,
+                pending: Arc::clone(&self.pending),
+                predicate,
             }));
         }
         let mut fresh: FxHashMap<KeyId, Bound<'py, PyAny>> = FxHashMap::default();
@@ -214,16 +315,17 @@ impl Store {
         let mut out = Frozen::default();
         out.reserve(self.table.size());
         let (mut all, mut frozen, mut rederived) = (true, 0u64, 0u64);
+        // The copy's pending list, in the same pass: new items, and kept items not known to pass. With no
+        // predicate yet it stays empty: the first keys_to_check asks about every item anyway.
+        let addr = self.predicate_addr();
+        let mut pending = Vec::new();
         // Only the live keys: this also drops stale entries.
         for k in self.table.keys() {
             let entry = match fresh.get(&k.id) {
                 Some(v) => match fz.freeze(v, 0)? {
                     Some(n) => {
                         frozen += 1;
-                        Arc::new(Entry {
-                            node: n,
-                            verdict: Mutex::new(None),
-                        })
+                        Arc::new(Entry::new(n))
                     }
                     None => {
                         bump(&f.counters.fallbacks, 1);
@@ -234,18 +336,7 @@ impl Store {
                     Some(e) if e.node.stable() => Arc::clone(e),
                     Some(e) => {
                         rederived += 1;
-                        // A deep copy of the item: its verdict carries over (a predicate must not
-                        // depend on what a re-add changes, the slots of colliding keys).
-                        let verdict = e
-                            .verdict
-                            .lock()
-                            .map_err(|_| PyRuntimeError::new_err("poisoned"))?
-                            .as_ref()
-                            .map(|(p, v)| (p.clone_ref(py), *v));
-                        Arc::new(Entry {
-                            node: e.node.deepcopy(py),
-                            verdict: Mutex::new(verdict),
-                        })
+                        Arc::new(e.rederive(py)?)
                     }
                     None => {
                         return Err(PyRuntimeError::new_err(format!(
@@ -256,6 +347,9 @@ impl Store {
                 },
             };
             all &= entry.node.stable();
+            if addr != 0 && entry.cached(addr) != Some(true) {
+                pending.push(Arc::clone(k));
+            }
             out.insert(k.id.clone(), entry);
         }
         bump(&f.counters.frozen, frozen);
@@ -266,6 +360,8 @@ impl Store {
             table_stable: self.table_stable,
             frozen: Arc::new(out),
             all_stable: if all { STABLE } else { UNSTABLE },
+            pending: Arc::new(pending),
+            predicate,
         }))
     }
 

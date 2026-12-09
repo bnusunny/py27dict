@@ -73,14 +73,11 @@ class CowDict(dict):  # type: ignore[type-arg]
     flavor: ClassVar[Flavor]
     _store: Store
     _mat: set[Any]
-    # The frozen keys whose item is not known to pass the keys_to_check predicate.
-    _pending: set[Any]
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         dict.__init__(self)
         self._store = Store(self.flavor)
         self._mat = set()
-        self._pending = set()
         self.update(*args, **kwargs)
 
     @classmethod
@@ -100,7 +97,6 @@ class CowDict(dict):  # type: ignore[type-arg]
         new = cls.__new__(cls)
         new._store = store
         new._mat = set(dict.keys(source))
-        new._pending = set()
         dict.update(new, dict.items(source))  # storage order, as a copy keeps it
         return new
 
@@ -110,7 +106,6 @@ class CowDict(dict):  # type: ignore[type-arg]
             v = self._store.materialize(key)
             dict.__setitem__(self, key, v)
             self._mat.add(key)
-            self._pending.discard(key)
         return v
 
     def get(self, key: Any, default: Any = None) -> Any:
@@ -120,13 +115,11 @@ class CowDict(dict):  # type: ignore[type-arg]
         self._store.add(key)  # first: it refuses a key the table cannot hold
         dict.__setitem__(self, key, value)
         self._mat.add(key)
-        self._pending.discard(key)
 
     def __delitem__(self, key: Any) -> None:
         dict.__delitem__(self, key)
         self._store.remove(key)
         self._mat.discard(key)
-        self._pending.discard(key)
 
     def update(self, *args: Any, **kwargs: Any) -> None:
         for arg in args:
@@ -164,7 +157,6 @@ class CowDict(dict):  # type: ignore[type-arg]
         dict.clear(self)
         self._store = Store(self.flavor)
         self._mat = set()
-        self._pending = set()
 
     def keys(self) -> list[Any]:  # type: ignore[override]
         return self._store.order()
@@ -243,19 +235,11 @@ class CowDict(dict):  # type: ignore[type-arg]
         the last copy, and every frozen item `passes` refuses. `passes` gets fresh objects for the item
         (what a read would give; they are dropped afterwards), returns whether the check passes, and must
         not depend on Python 2.7 slot order. Its answer is cached on the frozen item, which every copy that
-        has not read it shares, so each frozen item is checked once per predicate object. An exception
-        from `passes` propagates, and nothing is cached.
+        has not read it shares, so each frozen item is checked once per predicate object. Which frozen
+        items are not yet known to pass is kept natively, in the copy's own pass over its keys, so a copy
+        costs no Python work for it. An exception from `passes` propagates, and nothing is cached.
         """
-        pending = self._pending
-        if pending:
-            store = self._store
-            for k in list(pending):
-                if store.verdict(k, passes):
-                    pending.discard(k)
-        mat = self._mat
-        if not pending and not mat:
-            return []
-        return [k for k in self._store.order() if k in pending or k in mat]
+        return self._store.keys_to_check(passes, self._mat)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Any:
         mat = self._mat
@@ -267,6 +251,5 @@ class CowDict(dict):  # type: ignore[type-arg]
         new = cls.__new__(cls)
         new._store = store
         new._mat = set()
-        new._pending = self._pending | mat
         dict.update(new, dict.fromkeys(dict.keys(self), LAZY))
         return new
