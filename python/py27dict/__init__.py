@@ -12,5 +12,5 @@ See the README for the guarantees and the known gaps.
 from py27dict._cow import LAZY, CowDict, Lazy, storage_repr
 from py27dict._native import Flavor, KeyTable, py27_hash
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"
 __all__ = ["LAZY", "CowDict", "Flavor", "KeyTable", "Lazy", "__version__", "py27_hash", "storage_repr"]
